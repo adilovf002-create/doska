@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="uz"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Onlayn doska</title>
+<style>
+:root{--bg:#f4f4f2;--fg:#1d1d1b;--bar:#fff;--bd:#d9d9d4}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1b1a;--fg:#eee;--bar:#262624;--bd:#3a3a37}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:15px system-ui,sans-serif;background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
+#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;background:var(--bar);border-bottom:1px solid var(--bd)}
+button,input[type=text]{font:inherit;padding:6px 12px;border:1px solid var(--bd);border-radius:8px;background:var(--bar);color:var(--fg)}
+button{cursor:pointer}button.on{outline:2px solid #2a7de1}
+input[type=color]{width:36px;height:32px;padding:0;border:1px solid var(--bd);border-radius:8px;background:none}
+#link{width:190px}
+#wrap{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:8px}
+canvas{background:#fff;border:1px solid var(--bd);border-radius:8px;touch-action:none}
+#ov{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;text-align:center;padding:20px;z-index:9}
+#ov button{font-size:18px;padding:12px 28px;background:#2a7de1;color:#fff;border:0}
+.hide{display:none!important}
+</style></head><body>
+<div id="ov"><h2 id="ovt">Onlayn doska</h2><button id="go">Boshlash</button><div id="st"></div></div>
+<div id="bar">
+ <span id="info"></span>
+ <span id="tools" class="hide" style="display:contents">
+  <button id="pen" class="on">✏️ Qalam</button><button id="er">🧽 O'chirg'ich</button>
+  <input type="color" id="col" value="#111111"><input type="range" id="sz" min="1" max="20" value="4">
+  <button id="clr">🗑 Tozalash</button>
+  <input type="text" id="link" readonly><button id="cp">Nusxa</button>
+ </span>
+ <button id="mic">🎤 Mikrofon</button><span id="cnt"></span>
+</div>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const W=1600,H=900,cv=$('cv'),ctx=cv.getContext('2d');cv.width=W;cv.height=H;
+const hash=location.hash.slice(1),isT=!hash;
+let segs=[],conns=[],peer,stream,color='#111111',size=4,erase=false,drawing=false,last,micOn=false;
+const say=t=>$('st').textContent=t;
+function fit(){const s=Math.min(($('wrap').clientWidth-16)/W,($('wrap').clientHeight-16)/H);cv.style.width=W*s+'px';cv.style.height=H*s+'px'}
+addEventListener('resize',fit);fit();
+function seg(s){ctx.strokeStyle=s.c;ctx.lineWidth=s.w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(s.a[0]*W,s.a[1]*H);ctx.lineTo(s.b[0]*W,s.b[1]*H);ctx.stroke()}
+function redraw(){ctx.clearRect(0,0,W,H);segs.forEach(seg)}
+function bc(m){conns.forEach(c=>c.open&&c.send(m))}
+function play(s){const a=new Audio();a.srcObject=s;a.play().catch(()=>{})}
+async function getStream(){
+  try{return await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+  catch(e){const ac=new AudioContext();return ac.createMediaStreamDestination().stream}
+}
+function setMic(on){micOn=on;stream.getAudioTracks().forEach(t=>t.enabled=on);$('mic').classList.toggle('on',on);$('mic').textContent=on?'🎤 Yoqilgan':'🔇 O\'chiq'}
+$('mic').onclick=()=>stream&&setMic(!micOn);
+
+if(isT){ // ---- O'QITUVCHI ----
+  $('tools').classList.remove('hide');$('info').textContent='O\'qituvchi';
+  $('ovt').textContent='Dars boshlash';
+  const pos=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]};
+  const draw=(a,b)=>{const s={c:erase?'#ffffff':color,w:erase?size*5:size,a,b};seg(s);segs.push(s);bc({t:'s',s})};
+  cv.onpointerdown=e=>{drawing=true;cv.setPointerCapture(e.pointerId);last=pos(e);draw(last,[last[0]+.0001,last[1]])};
+  cv.onpointermove=e=>{if(!drawing)return;const p=pos(e);draw(last,p);last=p};
+  cv.onpointerup=cv.onpointercancel=()=>drawing=false;
+  $('pen').onclick=()=>{erase=false;$('pen').classList.add('on');$('er').classList.remove('on')};
+  $('er').onclick=()=>{erase=true;$('er').classList.add('on');$('pen').classList.remove('on')};
+  $('col').oninput=e=>color=e.target.value;$('sz').oninput=e=>size=+e.target.value;
+  $('clr').onclick=()=>{segs=[];redraw();bc({t:'clear'})};
+  $('cp').onclick=()=>{$('link').select();navigator.clipboard&&navigator.clipboard.writeText($('link').value)};
+  $('go').onclick=async()=>{
+    $('go').classList.add('hide');say('Ulanmoqda...');
+    stream=await getStream();setMic(true);
+    let id;try{id=localStorage.getItem('rid')}catch(e){}
+    if(!id){id='dars-'+Math.random().toString(36).slice(2,8);try{localStorage.setItem('rid',id)}catch(e){}}
+    peer=new Peer(id);
+    peer.on('open',id=>{$('link').value=location.href.split('#')[0]+'#'+id;$('ov').classList.add('hide');fit()});
+    peer.on('error',e=>{if(e.type==='unavailable-id'){try{localStorage.removeItem('rid')}catch(x){}location.reload()}else say('Xato: '+e.type)});
+    peer.on('connection',c=>{conns.push(c);
+      c.on('open',()=>{c.send({t:'sync',segs});cnt()});
+      c.on('close',()=>{conns=conns.filter(x=>x!==c);cnt()})});
+    peer.on('call',call=>{call.answer(stream);call.on('stream',play)});
+  };
+  const cnt=()=>$('cnt').textContent='👥 '+conns.filter(c=>c.open).length;
+}else{ // ---- O'QUVCHI ----
+  $('info').textContent='O\'quvchi';$('ovt').textContent='Darsga qo\'shilish';$('go').textContent='Qo\'shilish';
+  $('go').onclick=async()=>{
+    $('go').classList.add('hide');say('Ulanmoqda...');
+    stream=await getStream();setMic(false);
+    peer=new Peer();
+    peer.on('error',e=>say('Xato: '+e.type+' (o\'qituvchi darsni boshlaganmi?)'));
+    peer.on('open',()=>{
+      const c=peer.connect(hash,{reliable:true});
+      c.on('open',()=>{$('ov').classList.add('hide');fit()});
+      c.on('data',d=>{
+        if(d.t==='sync'){segs=d.segs;redraw()}
+        else if(d.t==='s'){segs.push(d.s);seg(d.s)}
+        else if(d.t==='clear'){segs=[];redraw()}});
+      c.on('close',()=>{$('ov').classList.remove('hide');say('Dars tugadi yoki aloqa uzildi')});
+      const call=peer.call(hash,stream);call.on('stream',play);
+    });
+  };
+}
+</script></body></html>
